@@ -82,8 +82,9 @@ def _check_sdk():
     return _item(name, OK, f"版本 {have}")
 
 
-def _check_camera(camera_in_use):
-    """回傳（ZED 元件, 相機）兩項。"""
+def _check_camera(camera_in_use, camera_error=""):
+    """回傳（ZED 元件, 相機）兩項。camera_error 是本程式剛才開相機時 SDK 回的訊息。"""
+    reported = f"開啟時的錯誤訊息：{camera_error}　" if camera_error else ""
     try:
         prepare_zed_sdk()
         import pyzed.sl as sl
@@ -99,14 +100,21 @@ def _check_camera(camera_in_use):
     if camera_in_use:
         return [loaded, _item(name, OK, "本程式使用中")]
     if not devices:
-        return [loaded, _item(name, FAIL, "沒有偵測到相機。",
+        return [loaded, _item(name, FAIL, f"{reported}沒有偵測到相機。",
                               "把 ZED MINI 直接接在電腦的 USB 3.0 插孔（通常是藍色），不要經過集線器；"
                               "還是不行就換一個插孔或換一條線。")]
     device = devices[0]
-    label = f"{device.camera_model}（序號 {device.serial_number}）"
+    serial = f"序號 {device.serial_number}" if device.serial_number else "讀不到序號"
+    label = f"{device.camera_model}（{serial}）"
     if device.camera_state != sl.CAMERA_STATE.AVAILABLE:
-        return [loaded, _item(name, FAIL, f"{label} 被其他程式佔用。",
-                              "關掉 ZED Explorer、ZED Depth Viewer 或另一個已開啟的本程式，再按「重新連接相機」。")]
+        # SDK 只回報「不可用」，分不出是被佔用還是連接有問題，兩種處理方法都要給。
+        return [loaded, _item(name, FAIL, f"{reported}{label} 有接上，但目前無法開啟：可能被其他程式佔用，或 USB 連接不穩。",
+                              "1. 關掉 ZED Explorer、ZED Depth Viewer；在工作管理員結束多餘的 pythonw.exe 或 YBalance.exe。"
+                              "2. 拔掉相機，改插電腦本身的 USB 3.0 插孔（不要經過集線器），等 10 秒再按「重新連接相機」。"
+                              "3. 還是不行就重新開機；再不行請開 ZED Explorer，那裡也沒有畫面就是相機、線或插孔的問題。")]
+    if camera_error:
+        return [loaded, _item(name, FAIL, f"{reported}{label} 現在偵測得到，但剛才開啟失敗。",
+                              "按「重新連接相機」再試一次；還是失敗請按「複製結果」回報。")]
     return [loaded, _item(name, OK, label)]
 
 
@@ -135,9 +143,9 @@ def _check_results(folder):
     return _item(name, OK, str(folder))
 
 
-def run_checks(results_folder, camera_in_use=False):
+def run_checks(results_folder, camera_in_use=False, camera_error=""):
     system = _system()
-    return [_check_gpu(system), _check_sdk(), *_check_camera(camera_in_use),
+    return [_check_gpu(system), _check_sdk(), *_check_camera(camera_in_use, camera_error),
             *_check_speech(system), _check_results(results_folder)]
 
 

@@ -26,6 +26,9 @@ class FakeCamera:
     def close(self):
         pass
 
+    def join(self, timeout=None):
+        pass
+
 
 class FakeSpeaker:
     def __init__(self, events):
@@ -51,7 +54,8 @@ class GuiFlowTest(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.saved = (ybalance.Camera, ybalance.Speaker, ybalance.Listener, ybalance.RESULTS_DIR, ybalance.run_checks)
-        ybalance.run_checks = lambda folder, in_use: [
+        self.check_args = []
+        ybalance.run_checks = lambda folder, in_use, error: self.check_args.append((in_use, error)) or [
             {"name": "ZED MINI 相機", "state": ybalance.FAIL, "detail": "沒有偵測到相機。", "fix": "換插孔"},
             {"name": "ZED SDK", "state": ybalance.OK, "detail": "版本 5.4.1", "fix": ""},
         ]
@@ -137,6 +141,8 @@ class GuiFlowTest(unittest.TestCase):
         texts = [w.cget("text") for row in self.app.check_window.body.winfo_children() for w in row.winfo_children()]
         self.assertIn("有問題　ZED MINI 相機", texts)
         self.assertIn("處理方法：換插孔", texts)
+        # 失敗後的檢查不能當成本程式使用中，而且要帶著 SDK 回的錯誤訊息。
+        self.assertEqual(self.check_args[-1], (False, "拔線"))
         self.assertEqual(len(texts), 5)
         self.app.check_window.copy_button.invoke()
         self.assertIn("[有問題] ZED MINI 相機：沒有偵測到相機。", self.app.clipboard_get())

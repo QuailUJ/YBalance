@@ -119,6 +119,7 @@ class App(tk.Tk):
     # ---------- 測驗控制 ----------
     def connect(self):
         self.camera_failed = False
+        self.camera_error = ""
         self.device.set("正在開啟相機…")
         self.camera = Camera(self.events)
         self.camera.start()
@@ -143,10 +144,15 @@ class App(tk.Tk):
         for child in window.body.winfo_children():
             child.destroy()
         ttk.Label(window.body, text="檢查中…", font=(FONT, 12)).pack(anchor="w")
-        in_use = self.camera_ready
-        threading.Thread(
-            target=lambda: self.events.put(("checks", run_checks(RESULTS_DIR, in_use))), daemon=True
-        ).start()
+        # 開啟中（含載入模型的幾分鐘）相機也在本程式手上，不能報成被別人佔用。
+        camera, in_use, error = self.camera, not self.camera_failed, self.camera_error
+
+        def work():
+            if not in_use:
+                camera.join(5)  # 等失敗的那次把相機放掉再查，免得查到自己
+            self.events.put(("checks", run_checks(RESULTS_DIR, in_use, error)))
+
+        threading.Thread(target=work, daemon=True).start()
 
     def show_checks(self, checks):
         window = self.check_window
@@ -300,6 +306,7 @@ class App(tk.Tk):
             elif event == "camera_error":
                 self.camera_ready = False
                 self.camera_failed = True
+                self.camera_error = value
                 self.device.set(f"相機無法使用：{value}")
                 self.session = None
                 self.message.set("相機還不能用，處理方法在「檢查環境」。")
