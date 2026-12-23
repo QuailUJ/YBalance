@@ -117,6 +117,22 @@ class GuiFlowTest(unittest.TestCase):
         self.assertIn(str(files[0]), self.app.message.get())
         self.assertEqual(self.app.table.item("left/posterior_right", "values")[-1], "70.7")
 
+    def test_start_speaks_and_reminds_when_feet_not_visible(self):
+        self.pump()
+        self.app.start_test()
+        self.pump()
+        self.assertEqual(self.app.speaker.spoken, [ybalance.STAND_TEXT])
+        self.frame({})                      # 看不到腳，取不到原點
+        self.assertEqual(len(self.app.speaker.spoken), 1)   # 還沒到提醒時間
+        self.app.remind_at = 0
+        self.frame({})
+        self.assertEqual(self.app.speaker.spoken[-1], ybalance.CANNOT_SEE_TEXT)
+        self.assertEqual(self.app.message.get(), ybalance.CANNOT_SEE_TEXT)
+        for _ in range(12):                 # 站好之後照常進入第一個指導語
+            self.frame(standing())
+        self.assertIn("右腳往前", self.app.speaker.spoken[-1])
+        self.assertEqual(self.app.session.phase, "waiting")
+
     def test_abort_returns_to_start(self):
         self.pump()
         self.app.start_test()

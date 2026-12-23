@@ -4,6 +4,7 @@ import queue
 import re
 import sys
 import threading
+import time
 import tkinter as tk
 from datetime import datetime
 from pathlib import Path
@@ -19,6 +20,9 @@ from ybt_core import ATTEMPTS, DIRECTIONS, FEET, ORDER, REST_TEXT, Session, inst
 
 APP_DIR = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 RESULTS_DIR = APP_DIR / "results"
+STAND_TEXT = "請面對攝影機立正站好，全身入鏡。"
+CANNOT_SEE_TEXT = "攝影機看不到雙腳。請退後一點，讓全身入鏡，腳前面不要有東西擋住。"
+REMIND_SECONDS = 8
 PREVIEW_SIZE = (800, 450)
 FONT = "Microsoft JhengHei UI"
 
@@ -187,8 +191,14 @@ class App(tk.Tk):
             return
         self.started = datetime.now()
         self.session = Session(self.speaker.say)
-        self.message.set("請個案面對攝影機立正站好，全身入鏡。")
+        self.prompt(STAND_TEXT)
         self.refresh()
+
+    def prompt(self, text):
+        """取原點前的提示：畫面和語音都給，之後每隔一段時間還沒站好就再提醒。"""
+        self.message.set(text)
+        self.speaker.say(text)
+        self.remind_at = time.monotonic() + REMIND_SECONDS
 
     def redo(self):
         if self.running():
@@ -321,6 +331,9 @@ class App(tk.Tk):
             elif event == "speaker_error":
                 self.voice_text = "指導語無法播放，請看畫面文字。"
         session = self.session
+        # 取原點要看得到髖、膝、踝、腳尖；一直沒過多半是太近或腳被擋住，要講出來，不然個案只會覺得程式沒反應。
+        if session is not None and session.phase == "calibrating" and time.monotonic() >= self.remind_at:
+            self.prompt(CANNOT_SEE_TEXT)
         if session is not None and phase != (session.phase, len(session.results)):
             if session.phase == "done":
                 self.finish()
