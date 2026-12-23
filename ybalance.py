@@ -299,7 +299,7 @@ class App(tk.Tk):
                 self.device.set(value)
             elif event == "camera_ready":
                 self.camera_ready = True
-                self.device_text = "相機已連線。"
+                self.device_text = "相機已連線。" + (value or "")
                 self.device.set(self.device_text)
                 self.message.set("請個案面對攝影機立正站好。")
                 self.refresh()

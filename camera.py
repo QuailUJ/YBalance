@@ -27,6 +27,11 @@ def prepare_zed_sdk():
     _DLL_DIRECTORIES.append(os.add_dll_directory(str(bin_dir)))
 
 
+def failed(status):
+    """ZED SDK 的回傳碼：正數是錯誤；0 是成功；負數只是警告，功能照常可用。"""
+    return status.value > 0
+
+
 class Camera(threading.Thread):
     """每幀送出 ("frame", (時間秒, {關鍵點名稱: (x, y, z)}))；畫面另由 snapshot() 取得。"""
 
@@ -61,14 +66,18 @@ class Camera(threading.Thread):
             init.depth_mode = sl.DEPTH_MODE.NEURAL
             init.camera_resolution = sl.RESOLUTION.HD720
             init.camera_fps = 30
+            # USB 傳輸不穩時相機會送出錯位、破圖的影像；請 SDK 檢查，壞的那幾幀 grab 會回 CORRUPTED_FRAME，下面跳過不用。
+            init.enable_image_validity_check = 1
             status = camera.open(init)
-            if status != sl.ERROR_CODE.SUCCESS:
+            if failed(status):
                 raise RuntimeError(f"無法開啟 ZED 相機：{status}")
+            # 例如 POTENTIAL CALIBRATION ISSUE：相機已經開好，只是 SDK 提醒校正可能跑掉。
+            warning = "" if status == sl.ERROR_CODE.SUCCESS else f"（SDK 提醒：{status}，距離可能有誤差）"
             positional = sl.PositionalTrackingParameters()
             positional.set_floor_as_origin = True
             positional.set_gravity_as_origin = True
             status = camera.enable_positional_tracking(positional)
-            if status != sl.ERROR_CODE.SUCCESS:
+            if failed(status):
                 raise RuntimeError(f"無法啟用位置追蹤：{status}")
             self.events.put(("camera_status", "正在載入人體追蹤…第一次使用要下載並最佳化模型，可能要等幾分鐘，請不要關閉。"))
             params = sl.BodyTrackingParameters()
@@ -77,7 +86,7 @@ class Camera(threading.Thread):
             params.body_format = sl.BODY_FORMAT.BODY_38
             params.detection_model = sl.BODY_TRACKING_MODEL.HUMAN_BODY_ACCURATE
             status = camera.enable_body_tracking(params)
-            if status != sl.ERROR_CODE.SUCCESS:
+            if failed(status):
                 raise RuntimeError(f"無法啟用人體追蹤：{status}")
             runtime = sl.RuntimeParameters()
             runtime.measure3D_reference_frame = sl.REFERENCE_FRAME.WORLD
@@ -85,12 +94,14 @@ class Camera(threading.Thread):
             body_runtime.detection_confidence_threshold = 40
             body_runtime.skeleton_smoothing = 0.7
             bodies, image = sl.Bodies(), sl.Mat()
-            self.events.put(("camera_ready", None))
+            self.events.put(("camera_ready", warning))
             last_success = time.monotonic()
+            unusable = (sl.ERROR_CODE.CORRUPTED_FRAME, sl.ERROR_CODE.CAMERA_REBOOTING)  # 這兩種警告沒有可用的影像
             while not self.stop_event.is_set():
-                if camera.grab(runtime) != sl.ERROR_CODE.SUCCESS:
+                status = camera.grab(runtime)
+                if failed(status) or status in unusable:
                     if time.monotonic() - last_success > 3:
-                        raise RuntimeError("相機影像中斷")
+                        raise RuntimeError(f"相機影像中斷（{status}）：連續 3 秒沒有可用的影像，請檢查 USB 線與插孔")
                     self.stop_event.wait(0.01)
                     continue
                 last_success = time.monotonic()
@@ -108,8 +119,13 @@ class Camera(threading.Thread):
                         point = body.keypoint[i]
                         if np.isfinite(point).all() and body.keypoint_confidence[i] >= 20:
                             points[name] = tuple(map(float, point))
+                points_2d = None
+                if body is not None:
+                    # 信心太低的點是模型補出來的，畫出來會亂飛；設成 NaN，預覽就不畫（門檻和量測用的相同）。
+                    points_2d = np.array(body.keypoint_2d, dtype=float)
+                    points_2d[np.array(body.keypoint_confidence) < 20] = np.nan
                 with self.lock:
-                    self.latest = (bgr, None if body is None else np.array(body.keypoint_2d), bones, len(tracked))
+                    self.latest = (bgr, points_2d, bones, len(tracked))
                 self.events.put(("frame", (t, points)))
         except Exception as exc:
             self.events.put(("camera_error", str(exc)))
